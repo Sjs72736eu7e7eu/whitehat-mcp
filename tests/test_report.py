@@ -38,3 +38,39 @@ class ReportTests(unittest.TestCase):
         self.assertEqual(summary["score"], 100 - 25 - 2)
         self.assertEqual(summary["grade"], "C")
         self.assertTrue(summary["generated_at"].endswith("Z"))
+
+    def test_finding_intelligence_fields(self):
+        finding = normalize_finding(
+            fid="x",
+            title="t",
+            severity="high",
+            cvss=7.5,
+            cwe="CWE-79",
+            confidence="high",
+            verification_status="verified",
+            references=["https://a"],
+            tool="t",
+        )
+        self.assertEqual(finding["cvss"], 7.5)
+        self.assertEqual(finding["cwe"], "CWE-79")
+        self.assertEqual(finding["confidence"], "high")
+        self.assertEqual(finding["verification_status"], "verified")
+        self.assertEqual(finding["references"], ["https://a"])
+        bad = normalize_finding(
+            fid="x", title="t", severity="high", cvss=99, confidence="nope", verification_status="nope"
+        )
+        self.assertIsNone(bad["cvss"])
+        self.assertEqual(bad["confidence"], "medium")
+        self.assertEqual(bad["verification_status"], "detected")
+
+    def test_compare_reports(self):
+        from whitehat_mcp.report import compare_reports
+
+        previous = {"score": 50, "findings": [{"id": "a", "url": "u1"}, {"id": "b", "url": "u2"}]}
+        current = {"score": 80, "findings": [{"id": "b", "url": "u2"}, {"id": "c", "url": "u3"}]}
+        diff = compare_reports(previous, current)
+        self.assertEqual(diff["new_count"], 1)
+        self.assertEqual(diff["resolved_count"], 1)
+        self.assertEqual(diff["remaining_count"], 1)
+        self.assertEqual(diff["previous_score"], 50)
+        self.assertEqual(diff["current_score"], 80)

@@ -15,6 +15,13 @@ EXPECTED_TOOLS = {
     "exploit_search",
     "sql_injection_scan",
     "environment_check",
+    "scope_policy",
+    "assessment_plan",
+    "scan_start",
+    "scan_status",
+    "scan_list",
+    "scan_cancel",
+    "scan_result",
 }
 
 

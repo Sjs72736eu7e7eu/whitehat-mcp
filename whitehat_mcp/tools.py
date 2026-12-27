@@ -9,7 +9,9 @@ import xml.etree.ElementTree as ET
 from pathlib import Path
 from urllib.parse import urlsplit
 
+from .policy import ScopePolicy
 from .report import normalize_finding, summarize
+from .sanitize import sanitize_finding
 
 TOOL_TIMEOUT = 120
 DEFAULT_WORDLIST = "/usr/share/wordlists/dirb/common.txt"
@@ -27,6 +29,18 @@ class AuthorizationError(ValueError):
 def _require_authorized(authorized: bool) -> None:
     if not authorized:
         raise AuthorizationError(ACTIVE_TOOL_NOTICE)
+
+
+def enforce_scope(target: str) -> str:
+    """Validate a target against the centralized allowlist and SSRF rules."""
+    return ScopePolicy.from_env().enforce(target)
+
+
+def validate_request(target: str, authorized: bool) -> None:
+    """Run every gate a request must pass before any tool touches the network."""
+    _require_authorized(authorized)
+    _safe_arg(_normalize_url(target), "target")
+    enforce_scope(target)
 
 
 def _clean_host(target: str) -> str:
@@ -53,7 +67,12 @@ def _safe_arg(value: str, name: str = "target") -> str:
 
 
 def _result(tool: str, target: str, findings: list[dict] | None = None, error: str | None = None) -> dict:
-    return {"tool": tool, "target": target, "findings": findings or [], "error": error}
+    return {
+        "tool": tool,
+        "target": target,
+        "findings": [sanitize_finding(finding) for finding in (findings or [])],
+        "error": error,
+    }
 
 
 def _run(cmd: list[str], timeout: int = TOOL_TIMEOUT) -> tuple[str, str | None]:
@@ -85,6 +104,7 @@ def tool_status() -> dict[str, bool]:
 
 def web_audit(target: str, timeout: float = 10.0, workers: int = 8) -> dict:
     """Built-in HTTP checks: headers, cookies, CORS, methods, sensitive files and TLS."""
+    enforce_scope(target)
     try:
         from .webaudit.scanner import scan
 
@@ -184,6 +204,7 @@ def port_scan(target: str, authorized: bool = False, ports: str = "", timeout: i
     """Run nmap -sV against the target host and classify open ports by risk."""
     _require_authorized(authorized)
     host = _safe_arg(_clean_host(target), "host")
+    enforce_scope(target)
     cmd = ["nmap", "-sV", "--version-light", "-T4", "-oX", "-", "--noninteractive"]
     if ports:
         cmd += ["-p", _safe_arg(ports, "ports")]
@@ -242,6 +263,7 @@ def vuln_scan(target: str, authorized: bool = False, severity: str = "critical,h
     """Run nuclei against the target and return its findings with their severities."""
     _require_authorized(authorized)
     url = _safe_arg(_normalize_url(target), "target")
+    enforce_scope(target)
     cmd = [
         "nuclei",
         "-u",
@@ -291,6 +313,7 @@ def web_server_scan(target: str, authorized: bool = False, timeout: int = 180) -
     """Run nikto against the target web server and classify its findings."""
     _require_authorized(authorized)
     url = _safe_arg(_normalize_url(target), "target")
+    enforce_scope(target)
     with tempfile.TemporaryDirectory() as tmp:
         out_file = Path(tmp) / "nikto.json"
         cmd = [
@@ -348,6 +371,7 @@ def web_server_scan(target: str, authorized: bool = False, timeout: int = 180) -
 def fingerprint(target: str, timeout: int = 60) -> dict:
     """Fingerprint web technologies with whatweb."""
     url = _safe_arg(_normalize_url(target), "target")
+    enforce_scope(target)
     with tempfile.TemporaryDirectory() as tmp:
         out_file = Path(tmp) / "whatweb.txt"
         _stdout, error = _run(["whatweb", f"--log-brief={out_file}", url], timeout=timeout)
@@ -414,6 +438,7 @@ def content_discovery(target: str, authorized: bool = False, wordlist: str = DEF
     """Brute-force common web paths with ffuf to find hidden content."""
     _require_authorized(authorized)
     url = _safe_arg(_normalize_url(target), "target")
+    enforce_scope(target)
     wordlist_path = _safe_arg(wordlist, "wordlist")
     if not Path(wordlist_path).is_file():
         return _result("content_discovery", target, [], f"wordlist not found: {wordlist_path}")
@@ -445,6 +470,7 @@ def content_discovery(target: str, authorized: bool = False, wordlist: str = DEF
 def subdomain_enum(domain: str, timeout: int = 120) -> dict:
     """Passive subdomain enumeration with subfinder."""
     host = _safe_arg(_clean_host(domain), "domain")
+    enforce_scope(domain)
     stdout, error = _run(["subfinder", "-d", host, "-silent"], timeout=timeout)
     if error:
         return _result("subdomain_enum", domain, [], error)
@@ -539,6 +565,7 @@ def sql_injection_scan(url: str, authorized: bool = False, timeout: int = 240) -
     """Active SQL injection check with sqlmap (level 1, risk 1, smart mode)."""
     _require_authorized(authorized)
     target = _safe_arg(_normalize_url(url), "target")
+    enforce_scope(target)
     with tempfile.TemporaryDirectory() as tmp:
         cmd = [
             "sqlmap",
@@ -563,16 +590,22 @@ def sql_injection_scan(url: str, authorized: bool = False, timeout: int = 240) -
 # --------------------------------------------------------------------------- full audit
 
 
-def full_audit(target: str, authorized: bool = False, deep: bool = False) -> dict:
+def full_audit(target: str, authorized: bool = False, deep: bool = False, cancel_event=None) -> dict:
     """Run every white-hat check against a target and return one classified report."""
     _require_authorized(authorized)
     _safe_arg(_normalize_url(target), "target")
+    enforce_scope(target)
     url = _normalize_url(target)
 
     findings: list[dict] = []
     status: dict[str, str] = {}
+    cancelled = False
 
     def collect(name: str, runner) -> None:
+        nonlocal cancelled
+        if cancel_event is not None and cancel_event.is_set():
+            cancelled = True
+            return
         try:
             result = runner()
         except Exception as exc:
@@ -591,4 +624,6 @@ def full_audit(target: str, authorized: bool = False, deep: bool = False) -> dic
         collect("content_discovery", lambda: content_discovery(url, authorized=True))
         collect("sql_injection_scan", lambda: sql_injection_scan(url, authorized=True))
 
-    return summarize(url, findings, status)
+    report = summarize(url, findings, status)
+    report["cancelled"] = cancelled
+    return report

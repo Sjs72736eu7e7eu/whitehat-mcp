@@ -4,8 +4,8 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "whitehat-mcp"
-version = "0.1.0"
-description = "White-hat MCP server that runs real security tools and classifies the findings by severity."
+version = "0.2.0"
+description = "White-hat security MCP server: managed scans, scope policy, evidence engine and JSON/Markdown/HTML/SARIF reports."
 readme = "README.md"
 requires-python = ">=3.10"
 license = { text = "MIT" }

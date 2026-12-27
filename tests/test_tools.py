@@ -1,4 +1,5 @@
 import json
+import os
 import shutil
 import tempfile
 import unittest
@@ -21,7 +22,27 @@ DEMO_ROUTES = {
 }
 
 
-class GateTests(unittest.TestCase):
+SCOPE_ENV = {
+    "WHITEHAT_ALLOW_LOCALHOST": "1",
+    "WHITEHAT_ALLOW_PRIVATE": "1",
+    "WHITEHAT_ALLOWED_TARGETS": "127.0.0.1,localhost,example.com",
+}
+
+
+class ScopeEnvMixin:
+    def setUp(self):
+        self._old_env = {key: os.environ.get(key) for key in SCOPE_ENV}
+        os.environ.update(SCOPE_ENV)
+
+    def tearDown(self):
+        for key, value in self._old_env.items():
+            if value is None:
+                os.environ.pop(key, None)
+            else:
+                os.environ[key] = value
+
+
+class GateTests(ScopeEnvMixin, unittest.TestCase):
     def test_active_tools_require_authorization(self):
         with self.assertRaises(tools.AuthorizationError):
             tools.port_scan("127.0.0.1", authorized=False)
@@ -45,7 +66,7 @@ class GateTests(unittest.TestCase):
             tools.vuln_scan("http://example.com; rm -rf /", authorized=True)
 
 
-class LiveToolTests(unittest.TestCase):
+class LiveToolTests(ScopeEnvMixin, unittest.TestCase):
     def test_web_audit_finds_demo_vulnerabilities(self):
         with TestServer(make_handler(DEMO_ROUTES)) as server:
             result = tools.web_audit(server.url)
@@ -110,7 +131,7 @@ class LiveToolTests(unittest.TestCase):
         self.assertTrue(all(isinstance(v, bool) for v in status.values()))
 
 
-class MockedToolTests(unittest.TestCase):
+class MockedToolTests(ScopeEnvMixin, unittest.TestCase):
     NIKTO_DATA = [
         {
             "vulnerabilities": [
