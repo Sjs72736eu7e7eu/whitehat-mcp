@@ -85,8 +85,11 @@ class ScanManager:
         return self.scan_dir / f"{job_id}.json"
 
     def _save(self, job: ScanJob) -> None:
+        target = self._path(job.id)
+        temp = target.with_suffix(".json.tmp")
         try:
-            self._path(job.id).write_text(json.dumps(job.to_dict(), indent=2), encoding="utf-8")
+            temp.write_text(json.dumps(job.to_dict(), indent=2), encoding="utf-8")
+            os.replace(temp, target)
         except OSError:
             pass
 
@@ -142,22 +145,24 @@ class ScanManager:
         return job
 
     def _execute(self, job: ScanJob, runner: Callable[[threading.Event], dict], cancel_event: threading.Event) -> None:
-        if cancel_event.is_set():
-            job.status = "cancelled"
-            job.finished_at = _now()
+        with self._lock:
+            if cancel_event.is_set():
+                job.status = "cancelled"
+                job.finished_at = _now()
+                self._save(job)
+                return
+            job.status = "running"
+            job.started_at = _now()
             self._save(job)
-            return
-        job.status = "running"
-        job.started_at = _now()
-        self._save(job)
         try:
             report = runner(cancel_event)
             job.report = report
-            job.status = "cancelled" if cancel_event.is_set() else "completed"
+            final_status = "cancelled" if cancel_event.is_set() else "completed"
         except Exception as exc:  # noqa: BLE001 - report every failure instead of crashing the worker
-            job.status = "failed"
+            final_status = "failed"
             job.error = f"{type(exc).__name__}: {exc}"
-        finally:
+        with self._lock:
+            job.status = final_status
             job.finished_at = _now()
             self._save(job)
 
@@ -196,30 +201,31 @@ class ScanManager:
     def wait(self, job_id: str, timeout: float | None = None) -> dict | None:
         deadline = None if timeout is None else time.monotonic() + timeout
         while True:
-            job = self.get(job_id)
-            if job is None:
-                return None
-            if job.status in TERMINAL_STATES:
-                return job.summary()
-            if deadline is not None and time.monotonic() >= deadline:
-                return job.summary()
+            with self._lock:
+                job = self._jobs.get(job_id)
+                if job is None:
+                    return None
+                if job.status in TERMINAL_STATES:
+                    return job.summary()
+                if deadline is not None and time.monotonic() >= deadline:
+                    return job.summary()
             time.sleep(0.05)
 
     def cancel(self, job_id: str) -> bool:
         with self._lock:
             cancel_event = self._cancels.get(job_id)
             job = self._jobs.get(job_id)
-        if cancel_event is None or job is None or job.status in TERMINAL_STATES:
-            return False
-        cancel_event.set()
-        future = self._futures.get(job_id)
-        if future is not None:
-            future.cancel()
-        if job.status == "queued":
-            job.status = "cancelled"
-            job.finished_at = _now()
-            self._save(job)
-        return True
+            if cancel_event is None or job is None or job.status in TERMINAL_STATES:
+                return False
+            cancel_event.set()
+            future = self._futures.get(job_id)
+            if future is not None:
+                future.cancel()
+            if job.status == "queued":
+                job.status = "cancelled"
+                job.finished_at = _now()
+                self._save(job)
+            return True
 
     def shutdown(self, wait: bool = False) -> None:
         for event in list(self._cancels.values()):
