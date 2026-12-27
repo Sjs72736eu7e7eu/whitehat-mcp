@@ -1,0 +1,19 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "whitehat-mcp"
+version = "0.1.0"
+description = "White-hat MCP server that runs real security tools and classifies the findings by severity."
+readme = "README.md"
+requires-python = ">=3.10"
+license = { text = "MIT" }
+authors = [{ name = "Mr. Hat" }]
+keywords = ["mcp", "security", "pentest", "whitehat", "model-context-protocol"]
+
+[project.scripts]
+whitehat-mcp = "whitehat_mcp.server:main"
+
+[tool.setuptools.packages.find]
+include = ["whitehat_mcp*"]
