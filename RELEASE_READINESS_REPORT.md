@@ -14,7 +14,7 @@
 | Installation works from clean environment | ✅ | clone + venv + pip install verified |
 | Secrets absent from repository | ✅ | secret scan performed on repo contents |
 | Documentation matches behaviour | ✅ | README, API_REFERENCE, ARCHITECTURE |
-| CI successful | ⏳ | workflow pushed; result pending at report time |
+| CI successful | ✅ | GitHub Actions run 52171143189 — Python 3.10, 3.12, 3.14 all success |
 | Known limitations documented | ✅ | REMAINING_ISSUES.md |
 
 ## Verdict
