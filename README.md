@@ -1,30 +1,51 @@
 # whitehat-mcp
 
-A white-hat security **MCP server** for AI agents. One `full_audit` call runs the real toolchain —
-built-in HTTP audit, nmap, nuclei, nikto, whatweb, ffuf, sqlmap and searchsploit —
-and returns a single report that finds the holes and classifies every finding by severity.
+A white-hat security **MCP server** for AI agents. It runs the real toolchain —
+built-in HTTP audit, nmap, nuclei, nikto, whatweb, ffuf, subfinder, sqlmap and searchsploit —
+behind a centralized **scope policy**, a managed **scan queue**, an **evidence engine** and
+JSON / Markdown / HTML / SARIF reports.
 
-Built for Kali Linux. Each external tool is optional and reported as `not installed` if missing.
+> **Version 0.2.0** — security-hardened pre-1.0 release. See [RELEASE_READINESS_REPORT.md](RELEASE_READINESS_REPORT.md)
+> and [REMAINING_ISSUES.md](REMAINING_ISSUES.md).
 
-## Tools
+## Security model (read this first)
 
-| MCP tool | What it does |
+- **Default-deny scope policy.** Configure `WHITEHAT_ALLOWED_TARGETS` (hostnames, `*.example.com`, IPs or CIDRs).
+  Nothing passes without an allowlist entry.
+- **SSRF protection.** Targets are resolved with DNS; loopback, private, link-local, reserved and multicast
+  addresses are blocked unless you explicitly opt in with `WHITEHAT_ALLOW_LOCALHOST=1` / `WHITEHAT_ALLOW_PRIVATE=1`.
+- **Authorization gate.** Every active tool still requires `authorized=true`, and the scope policy is always
+  enforced by the same code path in `whitehat_mcp/policy.py`.
+- **Untrusted output.** All evidence is sanitized (ANSI/control characters stripped, truncated) before it
+  becomes a finding; reports carry an explicit data-only notice.
+- **Safe subprocesses.** Argument lists only, never `shell=True`; option injection is rejected.
+
+```bash
+export WHITEHAT_ALLOWED_TARGETS="example.com,*.example.com,203.0.113.0/24"
+# local testing against the bundled vulnerable fixture:
+export WHITEHAT_ALLOWED_TARGETS="127.0.0.1,localhost" WHITEHAT_ALLOW_LOCALHOST=1
+```
+
+## MCP tools
+
+| Tool | What it does |
 | --- | --- |
-| `full_audit` | Runs every check below against one target and merges them into one report with score, grade and counts. `deep=true` adds ffuf and sqlmap. |
-| `web_audit` | Built-in HTTP audit: security headers, cookies, CORS, HTTP methods, exposed sensitive files (`.git`, `.env`, backups, dumps…), TLS and an A–F score. |
-| `port_scan` | `nmap -sV --version-light` — open ports and services, classified by risk. |
-| `vuln_scan` | `nuclei` — template based vulnerability scan, findings keep nuclei severity. |
-| `web_server_scan` | `nikto` — web server issues, classified by severity. |
-| `fingerprint` | `whatweb` — technology fingerprint (informational). |
-| `content_discovery` | `ffuf` — common-path brute force with the local dirb wordlist. |
-| `subdomain_enum` | `subfinder` — passive subdomain enumeration. |
-| `exploit_search` | `searchsploit` — public exploits for a product or CVE (informational). |
-| `sql_injection_scan` | `sqlmap --smart --level=1 --risk=1` — confirmed SQL injection becomes a **critical** finding. |
-| `environment_check` | Reports which external tools are installed on the machine. |
+| `full_audit(target, authorized, deep)` | Runs every check and returns one classified report with score and A–F grade. |
+| `web_audit(target)` | Built-in HTTP audit: headers, cookies, CORS, methods, exposed files, TLS. |
+| `port_scan(target, authorized, ports)` | `nmap -sV --version-light`, open ports classified by risk. |
+| `vuln_scan(target, authorized, severity)` | `nuclei` templates, severities preserved. |
+| `web_server_scan(target, authorized)` | `nikto` findings classified by severity. |
+| `fingerprint(target)` | `whatweb` technology fingerprint. |
+| `content_discovery(target, authorized, wordlist)` | `ffuf` common-path discovery. |
+| `subdomain_enum(domain)` | `subfinder` passive enumeration. |
+| `exploit_search(query)` | `searchsploit` public exploit lookup (information only). |
+| `sql_injection_scan(url, authorized)` | `sqlmap` (`--smart --level=1 --risk=1`), confirmed injections become **critical**. |
+| `scan_start / scan_status / scan_result / scan_cancel / scan_list` | Managed background scan jobs. |
+| `assessment_plan(target, deep)` | Ordered tool plan with a rationale per step. |
+| `scope_policy()` | Active allowlist and SSRF settings. |
+| `environment_check()` | Installed external tools and scope policy. |
 
-## Findings and scoring
-
-Every finding is a small object:
+## Finding schema
 
 ```json
 {
@@ -34,97 +55,83 @@ Every finding is a small object:
   "description": "…",
   "remediation": "…",
   "evidence": "HTTP 200 for /.env (124 bytes)",
+  "evidence_source": "web_audit",
   "url": "http://target/.env",
   "tool": "web_audit",
-  "check": "files"
+  "check": "files",
+  "cvss": null,
+  "cvss_vector": "",
+  "cwe": "",
+  "cve": "",
+  "confidence": "medium",
+  "verification_status": "detected",
+  "tool_version": "",
+  "references": []
 }
 ```
 
-Severity weights: **critical 25**, **high 12**, **medium 6**, **low 2**, **info 0**.
-Score starts at 100 and never drops below 0. Grades: A ≥ 90, B ≥ 80, C ≥ 70, D ≥ 60, E ≥ 50, F below.
+Severity weights: critical 25, high 12, medium 6, low 2, info 0. Score starts at 100 (min 0);
+grades A ≥ 90, B ≥ 80, C ≥ 70, D ≥ 60, E ≥ 50, F below.
 
-## Install
+## Install and register
 
 ```bash
 git clone https://github.com/Sjs72736eu7e7eu/whitehat-mcp.git
 cd whitehat-mcp
 python3 -m venv .venv
 .venv/bin/pip install -r requirements.txt
-```
-
-### Register with Claude Code
-
-```bash
 claude mcp add whitehat -- "$PWD/.venv/bin/python" "$PWD/mcp_server.py"
 ```
 
-Or use this generic MCP client config:
+Generic MCP client config:
 
 ```json
 {
   "mcpServers": {
     "whitehat": {
       "command": "/path/to/whitehat-mcp/.venv/bin/python",
-      "args": ["/path/to/whitehat-mcp/mcp_server.py"]
+      "args": ["/path/to/whitehat-mcp/mcp_server.py"],
+      "env": {
+        "WHITEHAT_ALLOWED_TARGETS": "example.com",
+        "WHITEHAT_SCAN_DIR": "/home/you/.config/whitehat-mcp/scans"
+      }
     }
   }
 }
 ```
 
-## Example
+More: [INSTALLATION.md](INSTALLATION.md) · [API_REFERENCE.md](API_REFERENCE.md) · [ARCHITECTURE.md](ARCHITECTURE.md)
 
-```
-full_audit(target="http://127.0.0.1:8080", authorized=true)
-```
+## Reports
 
-returns:
-
-```json
-{
-  "target": "http://127.0.0.1:8080",
-  "score": 0,
-  "grade": "F",
-  "counts": {"critical": 2, "high": 2, "medium": 5, "low": 4, "info": 2},
-  "tools": {"web_audit": "ok", "port_scan": "ok", "vuln_scan": "ok", "web_server_scan": "ok", "fingerprint": "ok"},
-  "findings": ["…sorted from critical to info…"]
-}
-```
-
-## Authorization gate
-
-Every active tool (`port_scan`, `vuln_scan`, `web_server_scan`, `content_discovery`,
-`sql_injection_scan`, `full_audit`) refuses to run unless you pass `authorized=true`.
-Only pass it for systems **you own or have written permission to test**.
-
-Passive tools that make no traffic to the target: `subdomain_enum`, `exploit_search`, `environment_check`.
+`scan_result(job_id, format)` renders `json`, `markdown`, `html` or `sarif` (SARIF 2.1.0).
+Direct Python API: `whitehat_mcp.reporting.render_report(report, fmt)`.
+PDF export and a dashboard are **not implemented** (tracked in [REMAINING_ISSUES.md](REMAINING_ISSUES.md)).
 
 ## Development
 
 ```bash
-.venv/bin/python -m unittest discover -v
+.venv/bin/python -m unittest discover -v   # 61 tests
 ```
 
-The suite starts a local vulnerable HTTP server (`examples/vuln_demo.py` logic), so it never
-touches the internet: 26 tests cover the parsers, the severity/scoring logic, the authorization
-gate, live nmap/ffuf/whatweb/searchsploit runs and the MCP stdio handshake.
+The suite uses local fixtures only (port 127.0.0.1) and never touches public hosts.
+External tool tests skip when the binary is missing.
 
-Test the server by hand:
+## Documentation index
 
-```bash
-python examples/vuln_demo.py --port 8080 &
-.venv/bin/python mcp_server.py
-```
-
-## Notes
-
-- `nuclei` needs templates (`nuclei -update-templates`) and a CPU that supports its instruction set;
-  if it crashes, `full_audit` reports the error in `tools.vuln_scan` instead of failing.
-- A missing external binary never crashes the report: its entry in `tools` holds the reason.
+- [AUDIT_REPORT.md](AUDIT_REPORT.md) — baseline repository audit
+- [ARCHITECTURE.md](ARCHITECTURE.md) — components and trust boundaries
+- [SECURITY_FINDINGS.md](SECURITY_FINDINGS.md) — product security findings and fixes
+- [SECURITY_AUDIT_REPORT.md](SECURITY_AUDIT_REPORT.md) — post-upgrade security audit
+- [TEST_RESULTS.md](TEST_RESULTS.md) · [SECURITY_REGRESSION_REPORT.md](SECURITY_REGRESSION_REPORT.md)
+- [IMPLEMENTATION_ROADMAP.md](IMPLEMENTATION_ROADMAP.md) · [IMPLEMENTATION_REPORT.md](IMPLEMENTATION_REPORT.md)
+- [REMAINING_ISSUES.md](REMAINING_ISSUES.md) · [RELEASE_READINESS_REPORT.md](RELEASE_READINESS_REPORT.md)
+- [CHANGELOG.md](CHANGELOG.md) · [SECURITY.md](SECURITY.md) · [CONTRIBUTING.md](CONTRIBUTING.md)
 
 ## Responsible use
 
-This tool is for defensive security work and authorised assessments only. You are responsible
-for having permission to test the targets you point it at.
+For defensive security work and authorised assessments only. Only scan systems you own or have
+written permission to test.
 
 ## License
 
