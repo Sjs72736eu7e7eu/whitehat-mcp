@@ -103,14 +103,24 @@ Python 3.10 and 3.12 were not available locally (only 3.14.8 is installed); they
   (E9/F63/F7/F82) and a secret scan, but its `on.push.branches` list was `[main, develop-1.1.0]`, so the
   branch push produced **no run** (verified with `gh run list`: latest runs are the older main/develop
   pushes).
-- To make the branch verifiable, a follow-up commit on `security-fix-1.1.0` adds
-  `security-fix-1.1.0` to `on.push.branches` and adds this report. That push triggers the full
-  workflow on the branch. CI status is recorded at the end of this file after the run completes.
+- To make the branch verifiable, a follow-up commit on `security-fix-1.1.0`
+  (`bea98c48be7b4e110ca7e412f0f7b88cc3a3577a`) adds `security-fix-1.1.0` to `on.push.branches` and
+  adds this report.
+- CI run **52252208557** on `bea98c4` completed **success**:
+  - `test (3.10)` — success
+  - `test (3.12)` — success
+  - `test (3.14)` — success
+  - `quality` — success (`ruff check whitehat_mcp tests --select E9,F63,F7,F82` + secret scan)
 
 ## Final summary
 
 - Original verified security commit: `237643130b1efb83f618a0a55343b4cacf760138`.
+- Follow-up docs/CI commit on the same branch: `bea98c48be7b4e110ca7e412f0f7b88cc3a3577a`.
 - No new security-code commit was created: the recovered commit was used directly after byte-level
-  comparison. One follow-up docs/CI commit records the recovery and enables CI on the branch.
+  comparison. The follow-up commit only edits `.github/workflows/ci.yml` and this report.
+- Remote `security-fix-1.1.0` after both pushes: `bea98c48be7b4e110ca7e412f0f7b88cc3a3577a`
+  (first push moved it `a3ead16..2376431`, second `2376431..bea98c4`).
+- `main` (`a3ead16`), `develop-1.1.0` (`a3ead16`) and tag `v1.1.0` (`43025580…` → `a3ead16`) are
+  unchanged; baseline `7257399` was not touched.
 - Backup: `~/.capy/work/security-fix-backup-20261228T075431Z/` (checksums verified) + `stash@{0}`.
 - Not done (per instructions): no merge into `main`, no `v1.1.1` tag, no GitHub Release.
