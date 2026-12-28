@@ -24,6 +24,7 @@ EXPECTED_TOOLS = {
     "scan_result",
     "export_report",
     "principal_info",
+    "cve_lookup",
 }
 
 

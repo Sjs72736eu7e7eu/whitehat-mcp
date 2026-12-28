@@ -5,8 +5,7 @@ built-in HTTP audit, nmap, nuclei, nikto, whatweb, ffuf, subfinder, sqlmap and s
 behind a centralized **scope policy**, a managed **scan queue**, an **evidence engine** and
 JSON / Markdown / HTML / SARIF reports.
 
-> **Version 1.0.0** — security-hardened release with per-principal authorization, CVSS, PDF/HTML/SARIF reports
-> and a local dashboard. See [RELEASE_READINESS_REPORT.md](RELEASE_READINESS_REPORT.md) and [REMAINING_ISSUES.md](REMAINING_ISSUES.md).
+> **Version 1.1.0** — centralized DNS security layer, rlimits/cgroup detection, CVE intelligence, hardened per-principal tokens, file-system guards and audit logging. See [V1_1_RELEASE_READINESS.md](V1_1_RELEASE_READINESS.md) and [REMAINING_ISSUES.md](REMAINING_ISSUES.md).
 
 ## Security model (read this first)
 
@@ -18,7 +17,9 @@ JSON / Markdown / HTML / SARIF reports.
   enforced by the same code path in `whitehat_mcp/policy.py`.
 - **Untrusted output.** All evidence is sanitized (ANSI/control characters stripped, truncated) before it
   becomes a finding; reports carry an explicit data-only notice.
-- **Safe subprocesses.** Argument lists only, never `shell=True`; option injection is rejected.
+- **Safe subprocesses.** Argument lists only, never `shell=True`; option injection is rejected; optional rlimits (`WHITEHAT_CPU_LIMIT_SEC`, `WHITEHAT_MEMORY_LIMIT_MB`, `WHITEHAT_NOFILE_LIMIT`, `WHITEHAT_NPROC_LIMIT`) per child.
+- **DNS security layer.** IPv4/IPv6 (incl. IPv4-mapped IPv6) classification, mixed-answer rejection, re-validation on every call and redirect, JSONL DNS decision log.
+- **Hardened tokens.** Expiry, revocation, rotation window, per-principal tool permissions and IP allowlists, constant-time comparison.
 
 ```bash
 export WHITEHAT_ALLOWED_TARGETS="example.com,*.example.com,203.0.113.0/24"
@@ -43,6 +44,7 @@ export WHITEHAT_ALLOWED_TARGETS="127.0.0.1,localhost" WHITEHAT_ALLOW_LOCALHOST=1
 | `scan_start / scan_status / scan_result / scan_cancel / scan_list` | Managed background scan jobs. |
 | `assessment_plan(target, deep)` | Ordered tool plan with a rationale per step. |
 | `scope_policy()` | Active allowlist and SSRF settings. |
+| `cve_lookup(cve_id, offline)` | NVD CVE metadata (CVSS 3.1/4.0, CWE, references) with cache. |
 | `principal_info(token)` | The policy bound to an API token (`WHITEHAT_TOKENS`). |
 | `export_report(job_id, format, path)` | Write a report to disk (json, markdown, html, sarif, pdf). |
 | `environment_check()` | Installed external tools and scope policy. |

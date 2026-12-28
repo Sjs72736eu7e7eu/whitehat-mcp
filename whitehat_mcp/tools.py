@@ -9,8 +9,11 @@ import xml.etree.ElementTree as ET
 from pathlib import Path
 from urllib.parse import urlsplit
 
+from .audit_log import log_event
+from .file_safety import FileSecurityError, validate_read_file
 from .policy import ScopePolicy
 from .report import normalize_finding, summarize
+from .resource_limits import apply_limits_preexec, truncate_output
 from .sanitize import sanitize_finding
 
 TOOL_TIMEOUT = 120
@@ -31,10 +34,11 @@ def _require_authorized(authorized: bool) -> None:
         raise AuthorizationError(ACTIVE_TOOL_NOTICE)
 
 
-def enforce_scope(target: str, token: str | None = None) -> str:
-    """Validate a target against the principal's allowlist and SSRF rules."""
-    from .auth import resolve_principal
+def enforce_scope(target: str, token: str | None = None, tool: str = "") -> str:
+    """Validate the principal's tool permission, allowlist and SSRF rules."""
+    from .auth import authorize_tool, resolve_principal
 
+    authorize_tool(token, tool)
     return resolve_principal(token).policy.enforce(target)
 
 
@@ -42,7 +46,8 @@ def validate_request(target: str, authorized: bool, token: str | None = None) ->
     """Run every gate a request must pass before any tool touches the network."""
     _require_authorized(authorized)
     _safe_arg(_normalize_url(target), "target")
-    enforce_scope(target, token)
+    host = enforce_scope(target, token)
+    log_event("request_validated", target=target, host=host, authorized=authorized)
 
 
 def _clean_host(target: str) -> str:
@@ -81,7 +86,13 @@ def _run(cmd: list[str], timeout: int = TOOL_TIMEOUT) -> tuple[str, str | None]:
     if shutil.which(cmd[0]) is None:
         return "", f"{cmd[0]} is not installed"
     try:
-        proc = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout)
+        proc = subprocess.run(
+            cmd,
+            capture_output=True,
+            text=True,
+            timeout=timeout,
+            preexec_fn=apply_limits_preexec(),
+        )
     except subprocess.TimeoutExpired:
         return "", f"{cmd[0]} timed out after {timeout}s"
     except OSError as exc:
@@ -93,7 +104,7 @@ def _run(cmd: list[str], timeout: int = TOOL_TIMEOUT) -> tuple[str, str | None]:
         lines = (stderr or proc.stdout).strip().splitlines()
         tail = lines[-1] if lines else ""
         return "", f"{cmd[0]} exited with code {proc.returncode}: {tail}".strip()
-    return proc.stdout, None
+    return truncate_output(proc.stdout), None
 
 
 def tool_status() -> dict[str, bool]:
@@ -106,13 +117,18 @@ def tool_status() -> dict[str, bool]:
 
 def web_audit(target: str, timeout: float = 10.0, workers: int = 8, token: str = "") -> dict:
     """Built-in HTTP checks: headers, cookies, CORS, methods, sensitive files and TLS."""
-    enforce_scope(target, token)
+    enforce_scope(target, token, "web_audit")
+    from .webaudit import fetch as webaudit_fetch
+
+    validator_token = webaudit_fetch.URL_VALIDATOR.set(lambda url: enforce_scope(url, token, "web_audit"))
     try:
         from .webaudit.scanner import scan
 
         result = scan(target, timeout=timeout, workers=workers)
     except Exception as exc:
         return _result("web_audit", target, [], f"{type(exc).__name__}: {exc}")
+    finally:
+        webaudit_fetch.URL_VALIDATOR.reset(validator_token)
 
     findings = [
         normalize_finding(
@@ -206,7 +222,7 @@ def port_scan(target: str, authorized: bool = False, ports: str = "", timeout: i
     """Run nmap -sV against the target host and classify open ports by risk."""
     _require_authorized(authorized)
     host = _safe_arg(_clean_host(target), "host")
-    enforce_scope(target, token)
+    enforce_scope(target, token, "port_scan")
     cmd = ["nmap", "-sV", "--version-light", "-T4", "-oX", "-", "--noninteractive"]
     if ports:
         cmd += ["-p", _safe_arg(ports, "ports")]
@@ -265,7 +281,7 @@ def vuln_scan(target: str, authorized: bool = False, severity: str = "critical,h
     """Run nuclei against the target and return its findings with their severities."""
     _require_authorized(authorized)
     url = _safe_arg(_normalize_url(target), "target")
-    enforce_scope(target, token)
+    enforce_scope(target, token, "vuln_scan")
     cmd = [
         "nuclei",
         "-u",
@@ -315,7 +331,7 @@ def web_server_scan(target: str, authorized: bool = False, timeout: int = 180, t
     """Run nikto against the target web server and classify its findings."""
     _require_authorized(authorized)
     url = _safe_arg(_normalize_url(target), "target")
-    enforce_scope(target, token)
+    enforce_scope(target, token, "web_server_scan")
     with tempfile.TemporaryDirectory() as tmp:
         out_file = Path(tmp) / "nikto.json"
         cmd = [
@@ -373,7 +389,7 @@ def web_server_scan(target: str, authorized: bool = False, timeout: int = 180, t
 def fingerprint(target: str, timeout: int = 60, token: str = "") -> dict:
     """Fingerprint web technologies with whatweb."""
     url = _safe_arg(_normalize_url(target), "target")
-    enforce_scope(target, token)
+    enforce_scope(target, token, "fingerprint")
     with tempfile.TemporaryDirectory() as tmp:
         out_file = Path(tmp) / "whatweb.txt"
         _stdout, error = _run(["whatweb", f"--log-brief={out_file}", url], timeout=timeout)
@@ -440,10 +456,12 @@ def content_discovery(target: str, authorized: bool = False, wordlist: str = DEF
     """Brute-force common web paths with ffuf to find hidden content."""
     _require_authorized(authorized)
     url = _safe_arg(_normalize_url(target), "target")
-    enforce_scope(target, token)
+    enforce_scope(target, token, "content_discovery")
     wordlist_path = _safe_arg(wordlist, "wordlist")
-    if not Path(wordlist_path).is_file():
-        return _result("content_discovery", target, [], f"wordlist not found: {wordlist_path}")
+    try:
+        wordlist_path = str(validate_read_file(wordlist_path))
+    except FileSecurityError as exc:
+        return _result("content_discovery", target, [], str(exc))
 
     cmd = [
         "ffuf",
@@ -472,7 +490,7 @@ def content_discovery(target: str, authorized: bool = False, wordlist: str = DEF
 def subdomain_enum(domain: str, timeout: int = 120, token: str = "") -> dict:
     """Passive subdomain enumeration with subfinder."""
     host = _safe_arg(_clean_host(domain), "domain")
-    enforce_scope(domain, token)
+    enforce_scope(domain, token, "subdomain_enum")
     stdout, error = _run(["subfinder", "-d", host, "-silent"], timeout=timeout)
     if error:
         return _result("subdomain_enum", domain, [], error)
@@ -567,7 +585,7 @@ def sql_injection_scan(url: str, authorized: bool = False, timeout: int = 240, t
     """Active SQL injection check with sqlmap (level 1, risk 1, smart mode)."""
     _require_authorized(authorized)
     target = _safe_arg(_normalize_url(url), "target")
-    enforce_scope(target, token)
+    enforce_scope(target, token, "sql_injection_scan")
     with tempfile.TemporaryDirectory() as tmp:
         cmd = [
             "sqlmap",
@@ -596,7 +614,7 @@ def full_audit(target: str, authorized: bool = False, deep: bool = False, cancel
     """Run every white-hat check against a target and return one classified report."""
     _require_authorized(authorized)
     _safe_arg(_normalize_url(target), "target")
-    enforce_scope(target, token)
+    enforce_scope(target, token, "full_audit")
     url = _normalize_url(target)
 
     findings: list[dict] = []

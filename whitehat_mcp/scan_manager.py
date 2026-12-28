@@ -25,6 +25,7 @@ class ScanJob:
     id: str
     target: str
     options: dict = field(default_factory=dict)
+    principal: str = "local"
     status: str = "queued"
     created_at: str = ""
     started_at: str = ""
@@ -37,6 +38,7 @@ class ScanJob:
             "id": self.id,
             "target": self.target,
             "options": self.options,
+            "principal": self.principal,
             "status": self.status,
             "created_at": self.created_at,
             "started_at": self.started_at,
@@ -63,10 +65,15 @@ class ScanManager:
         max_concurrent: int | None = None,
         scan_dir: str | Path | None = None,
         max_jobs: int = 100,
+        max_per_principal: int | None = None,
     ) -> None:
         if max_concurrent is None:
             max_concurrent = int(os.environ.get("WHITEHAT_MAX_CONCURRENT", "2") or 2)
         self.max_concurrent = max(1, int(max_concurrent))
+        if max_per_principal is None:
+            raw = os.environ.get("WHITEHAT_MAX_PER_PRINCIPAL", "").strip()
+            max_per_principal = int(raw) if raw.isdigit() else None
+        self.max_per_principal = max_per_principal
         self.max_jobs = max(1, max_jobs)
         self.scan_dir = Path(
             scan_dir or os.environ.get("WHITEHAT_SCAN_DIR", "~/.config/whitehat-mcp/scans")
@@ -86,7 +93,7 @@ class ScanManager:
 
     def _save(self, job: ScanJob) -> None:
         target = self._path(job.id)
-        temp = target.with_suffix(".json.tmp")
+        temp = target.with_name(f"{target.name}.{threading.get_ident()}.tmp")
         try:
             temp.write_text(json.dumps(job.to_dict(), indent=2), encoding="utf-8")
             os.replace(temp, target)
@@ -104,6 +111,7 @@ class ScanManager:
                 id=str(data.get("id") or path.stem),
                 target=str(data.get("target", "")),
                 options=dict(data.get("options") or {}),
+                principal=str(data.get("principal", "local")),
                 status=str(data.get("status", "failed")),
                 created_at=str(data.get("created_at", "")),
                 started_at=str(data.get("started_at", "")),
@@ -126,12 +134,25 @@ class ScanManager:
         runner: Callable[[threading.Event], dict],
         options: dict | None = None,
         job_id: str | None = None,
+        principal: str = "local",
     ) -> ScanJob:
         """Queue a new scan job. `runner` receives a cancel event and returns the report dict."""
+        if self.max_per_principal is not None:
+            with self._lock:
+                active = [
+                    existing
+                    for existing in self._jobs.values()
+                    if existing.principal == principal and existing.status in ("queued", "running")
+                ]
+            if len(active) >= self.max_per_principal:
+                raise RuntimeError(
+                    f"principal {principal} reached its concurrent scan quota ({self.max_per_principal})"
+                )
         job = ScanJob(
             id=job_id or uuid.uuid4().hex[:12],
             target=target,
             options=dict(options or {}),
+            principal=principal,
             created_at=_now(),
         )
         cancel_event = threading.Event()
@@ -139,9 +160,9 @@ class ScanManager:
             self._jobs[job.id] = job
             self._cancels[job.id] = cancel_event
             self._evict_old_jobs()
+            self._save(job)
             future = self._pool.submit(self._execute, job, runner, cancel_event)
             self._futures[job.id] = future
-        self._save(job)
         return job
 
     def _execute(self, job: ScanJob, runner: Callable[[threading.Event], dict], cancel_event: threading.Event) -> None:

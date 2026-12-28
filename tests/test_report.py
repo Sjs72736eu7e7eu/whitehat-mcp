@@ -74,3 +74,13 @@ class ReportTests(unittest.TestCase):
         self.assertEqual(diff["remaining_count"], 1)
         self.assertEqual(diff["previous_score"], 50)
         self.assertEqual(diff["current_score"], 80)
+
+    def test_asset_timestamp_and_rejected_status(self):
+        finding = normalize_finding(
+            fid="x", title="t", severity="low", url="http://u/", verification_status="rejected", asset="host1"
+        )
+        self.assertEqual(finding["asset"], "host1")
+        self.assertEqual(finding["verification_status"], "rejected")
+        self.assertTrue(finding["detected_at"].endswith("Z"))
+        fallback = normalize_finding(fid="y", title="t", severity="low", url="http://u/")
+        self.assertEqual(fallback["asset"], "http://u/")

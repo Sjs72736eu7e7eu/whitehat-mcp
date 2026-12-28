@@ -56,7 +56,7 @@ class PolicyTests(unittest.TestCase):
     def test_dns_resolution_is_validated_for_ssrf(self):
         policy = ScopePolicy(allowed=("evil.example",), allow_private=False)
         fake = [(socket.AF_INET, socket.SOCK_STREAM, 6, "", ("10.0.0.5", 0))]
-        with mock.patch("whitehat_mcp.policy.socket.getaddrinfo", return_value=fake):
+        with mock.patch("whitehat_mcp.dns_security.socket.getaddrinfo", return_value=fake):
             with self.assertRaises(ScopeError) as ctx:
                 policy.enforce("http://evil.example/")
         self.assertIn("private", str(ctx.exception))
@@ -67,13 +67,13 @@ class PolicyTests(unittest.TestCase):
             (socket.AF_INET, socket.SOCK_STREAM, 6, "", ("93.184.216.34", 0)),
             (socket.AF_INET, socket.SOCK_STREAM, 6, "", ("127.0.0.1", 0)),
         ]
-        with mock.patch("whitehat_mcp.policy.socket.getaddrinfo", return_value=fake):
+        with mock.patch("whitehat_mcp.dns_security.socket.getaddrinfo", return_value=fake):
             with self.assertRaises(ScopeError):
                 policy.enforce("http://rebind.example/")
 
     def test_unresolvable_host_is_rejected(self):
         policy = ScopePolicy(allowed=("*",), allow_private=True, allow_localhost=True)
-        with mock.patch("whitehat_mcp.policy.socket.getaddrinfo", side_effect=socket.gaierror("no dns")):
+        with mock.patch("whitehat_mcp.dns_security.socket.getaddrinfo", side_effect=socket.gaierror("no dns")):
             with self.assertRaises(ScopeError):
                 policy.enforce("http://does-not-resolve.example/")
 

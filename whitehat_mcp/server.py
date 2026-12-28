@@ -4,7 +4,7 @@ from pathlib import Path
 
 from mcp.server.fastmcp import FastMCP
 
-from . import __version__, auth, plan, reporting, scan_manager, tools
+from . import __version__, auth, cve_intelligence, file_safety, plan, reporting, resource_limits, scan_manager, tools
 from .policy import ScopePolicy
 
 mcp = FastMCP("whitehat-mcp")
@@ -79,12 +79,25 @@ def sql_injection_scan(url: str, authorized: bool = False, token: str = "") -> d
 
 
 @mcp.tool()
+def cve_lookup(cve_id: str, offline: bool = False) -> dict:
+    """Look up CVE metadata (CVSS v3.1/v4.0, CWE, references) from the NIST NVD API with a local cache.
+
+    Set offline=true to read only the cached copy.
+    """
+    try:
+        return cve_intelligence.lookup_cve(cve_id, offline=offline)
+    except cve_intelligence.CveLookupError as exc:
+        return {"error": str(exc)}
+
+
+@mcp.tool()
 def environment_check() -> dict:
     """Return the installed external tools and the active scope policy."""
     return {
         "version": __version__,
         "tools": tools.tool_status(),
         "scope_policy": ScopePolicy.from_env().describe(),
+        "isolation": resource_limits.isolation_status(),
     }
 
 
@@ -119,13 +132,14 @@ def scan_start(target: str, authorized: bool = False, deep: bool = False, token:
 
     Returns a job id; poll it with scan_status and read the report with scan_result.
     """
+    principal = auth.resolve_principal(token)
     tools.validate_request(target, authorized, token=token)
     manager = scan_manager.get_manager()
 
     def runner(cancel_event):
         return tools.full_audit(target, authorized=True, deep=deep, cancel_event=cancel_event, token=token)
 
-    job = manager.submit(target, runner, options={"deep": deep})
+    job = manager.submit(target, runner, options={"deep": deep}, principal=principal.name)
     return job.summary()
 
 
@@ -180,7 +194,11 @@ def export_report(job_id: str, format: str = "html", path: str = "") -> dict:
     if fmt not in ("json", "markdown", "md", "html", "sarif", "pdf"):
         return {"error": f"unsupported report format: {format!r}"}
     suffix = {"markdown": "md", "md": "md"}.get(fmt, fmt)
-    target_path = Path(path).expanduser() if path else Path("~/.config/whitehat-mcp/reports").expanduser() / f"{job_id}.{suffix}"
+    requested = path if path else str(Path("~/.config/whitehat-mcp/reports").expanduser() / f"{job_id}.{suffix}")
+    try:
+        target_path = file_safety.validate_write_path(requested)
+    except file_safety.FileSecurityError as exc:
+        return {"error": str(exc)}
     target_path.parent.mkdir(parents=True, exist_ok=True)
     data = reporting.render_report_bytes(job.report, fmt)
     target_path.write_bytes(data)

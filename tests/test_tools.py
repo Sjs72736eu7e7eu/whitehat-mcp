@@ -108,8 +108,10 @@ class LiveToolTests(ScopeEnvMixin, unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             wordlist = Path(tmp) / "words.txt"
             wordlist.write_text("robots.txt\nsurely-missing-xyz\n", encoding="utf-8")
-            with TestServer(make_handler(DEMO_ROUTES)) as server:
-                result = tools.content_discovery(server.url, authorized=True, wordlist=str(wordlist))
+            env = {**SCOPE_ENV, "WHITEHAT_ALLOWED_WORDLIST_DIRS": tmp}
+            with mock.patch.dict(os.environ, env, clear=False):
+                with TestServer(make_handler(DEMO_ROUTES)) as server:
+                    result = tools.content_discovery(server.url, authorized=True, wordlist=str(wordlist))
         self.assertIsNone(result["error"])
         self.assertTrue(any("robots.txt" in f["title"] for f in result["findings"]))
 
@@ -122,7 +124,7 @@ class LiveToolTests(ScopeEnvMixin, unittest.TestCase):
 
     def test_content_discovery_rejects_missing_wordlist(self):
         result = tools.content_discovery("http://127.0.0.1:1", authorized=True, wordlist="/no/such/wordlist.txt")
-        self.assertIn("wordlist not found", result["error"])
+        self.assertIn("file not found", result["error"])
 
     def test_tool_status_lists_tools(self):
         status = tools.tool_status()

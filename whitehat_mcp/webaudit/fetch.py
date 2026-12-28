@@ -3,7 +3,26 @@ from __future__ import annotations
 import time
 from dataclasses import dataclass, field
 from urllib.error import HTTPError, URLError
-from urllib.request import Request, urlopen
+from contextvars import ContextVar
+from urllib.request import HTTPRedirectHandler, Request, build_opener
+
+URL_VALIDATOR: ContextVar = ContextVar("whitehat_url_validator", default=None)
+
+
+class _ValidatingRedirectHandler(HTTPRedirectHandler):
+    """Validate every redirect destination with the active scope policy before following it."""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        validator = URL_VALIDATOR.get()
+        if validator is not None:
+            validator(newurl)
+        return super().redirect_request(req, fp, code, msg, headers, newurl)
+
+
+def _open(request, timeout):
+    opener = build_opener(_ValidatingRedirectHandler)
+    return opener.open(request, timeout=timeout)
+
 
 DEFAULT_USER_AGENT = "WebLens/0.1 (+https://github.com/Sjs72736eu7e7eu/weblens)"
 MAX_BODY = 256 * 1024
@@ -51,7 +70,7 @@ def fetch(
     request = Request(url, method=method, headers=request_headers)
     started = time.monotonic()
     try:
-        with urlopen(request, timeout=timeout) as response:
+        with _open(request, timeout=timeout) as response:
             body = response.read(max_body)
             elapsed = (time.monotonic() - started) * 1000
             return FetchResult(
