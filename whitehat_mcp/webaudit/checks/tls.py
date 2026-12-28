@@ -15,12 +15,12 @@ def _days_until(not_after: str) -> int:
     return int((expiry - datetime.now(timezone.utc).timestamp()) / 86400)
 
 
-def _unverified_version(host: str, port: int, timeout: float) -> str:
+def _unverified_version(host: str, port: int, timeout: float, address: str = "") -> str:
     context = ssl.create_default_context()
     context.check_hostname = False
     context.verify_mode = ssl.CERT_NONE
     try:
-        with socket.create_connection((host, port), timeout=timeout) as sock:
+        with socket.create_connection((address or host, port), timeout=timeout) as sock:
             with context.wrap_socket(sock, server_hostname=host) as ssock:
                 return ssock.version() or ""
     except (OSError, ssl.SSLError):
@@ -38,9 +38,20 @@ def check(ctx) -> list[Finding]:
     version = ""
     certificate = None
 
+    pinned = ""
+    validator = getattr(ctx, "url_validator", None)
+    if validator is not None:
+        try:
+            addresses = validator(ctx.target)
+        except Exception:  # noqa: BLE001 - an unauthorised target is never contacted
+            return []
+        if not addresses:
+            return []
+        pinned = str(addresses[0])
+
     context = ssl.create_default_context()
     try:
-        with socket.create_connection((host, port), timeout=ctx.timeout) as sock:
+        with socket.create_connection((pinned or host, port), timeout=ctx.timeout) as sock:
             with context.wrap_socket(sock, server_hostname=host) as ssock:
                 version = ssock.version() or ""
                 certificate = ssock.getpeercert()
@@ -99,7 +110,7 @@ def check(ctx) -> list[Finding]:
                     check="tls",
                 )
             )
-        version = _unverified_version(host, port, ctx.timeout)
+        version = _unverified_version(host, port, ctx.timeout, pinned)
     except (OSError, ssl.SSLError) as exc:
         return [
             Finding(

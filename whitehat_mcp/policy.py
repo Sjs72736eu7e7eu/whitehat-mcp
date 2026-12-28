@@ -19,7 +19,7 @@ from . import dns_security
 
 TRUTHY = {"1", "true", "yes", "on"}
 LOCAL_NAMES = dns_security.LOCAL_NAMES
-_DISALLOWED_KINDS = ("private", "link_local", "reserved", "multicast", "unspecified")
+_DISALLOWED_KINDS = ("private", "link_local", "reserved", "multicast", "unspecified", "cgnat")
 
 
 class ScopeError(ValueError):
@@ -99,6 +99,15 @@ class ScopePolicy:
 
     def enforce(self, target: str) -> str:
         """Validate a target against the allowlist and SSRF rules; return its host or raise ScopeError."""
+        host, _addresses = self.enforce_resolved(target)
+        return host
+
+    def enforce_resolved(self, target: str) -> tuple[str, list[str]]:
+        """Validate a target and return the host together with the exact addresses that were authorised.
+
+        Callers that open a connection must connect only to the returned addresses so that the
+        address checked by the policy is the address actually used (no second DNS lookup).
+        """
         host = extract_host(target)
         try:
             addresses = dns_security.resolve(host)
@@ -133,7 +142,7 @@ class ScopePolicy:
             raise ScopeError(reason)
 
         dns_security.log_decision(host, addresses, "allowed", "policy passed")
-        return host
+        return host, list(addresses)
 
     def describe(self) -> dict:
         return {

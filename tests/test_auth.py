@@ -17,9 +17,15 @@ class AuthTests(unittest.TestCase):
     def test_local_principal_without_token(self):
         env = {"WHITEHAT_ALLOWED_TARGETS": "example.com", "WHITEHAT_PRINCIPAL": "tester"}
         with mock.patch.dict(os.environ, env, clear=False):
-            principal = resolve_principal("")
+            os.environ.pop("WHITEHAT_TOKENS", None)
+            principal = resolve_principal(None)
         self.assertEqual(principal.name, "tester")
         self.assertTrue(principal.policy.allows_host("example.com"))
+
+    def test_explicit_empty_token_is_rejected(self):
+        with mock.patch.dict(os.environ, {"WHITEHAT_ALLOWED_TARGETS": "example.com"}, clear=False):
+            with self.assertRaises(PermissionError):
+                resolve_principal("")
 
     def test_token_principal_has_its_own_policy(self):
         with mock.patch.dict(os.environ, {"WHITEHAT_TOKENS": json.dumps(TOKENS)}, clear=False):

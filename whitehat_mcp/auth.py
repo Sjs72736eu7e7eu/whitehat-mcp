@@ -18,7 +18,17 @@
 }
 ```
 
-With no token, the local principal uses the process-wide policy from the environment.
+Authentication rules:
+
+* A token is only accepted when it is a string that matches a configured token (or one of its
+  `previous` rotation tokens) and the entry is neither revoked nor expired.
+* An explicitly empty or whitespace-only token is always rejected.
+* When `WHITEHAT_TOKENS` is configured, calls without a token are rejected with the local principal
+  only when `WHITEHAT_ALLOW_LOCAL` is set to a truthy value; otherwise authentication is required.
+* When `WHITEHAT_TOKENS` is empty, the process runs in single-user local mode and the local
+  principal uses the process-wide policy from the environment.
+* `previous` must be a list of strings; a bare string is rejected instead of being iterated
+  into single-character tokens. Tokens shorter than MIN_TOKEN_LENGTH are never accepted.
 """
 
 from __future__ import annotations
@@ -32,6 +42,13 @@ from datetime import datetime, timezone
 
 from .policy import ScopePolicy
 
+TRUTHY = {"1", "true", "yes", "on"}
+MIN_TOKEN_LENGTH = 6
+
+
+class TokenConfigError(PermissionError):
+    """Raised when the WHITEHAT_TOKENS configuration is malformed."""
+
 
 @dataclass(frozen=True)
 class Principal:
@@ -39,6 +56,7 @@ class Principal:
     policy: ScopePolicy
     tools: tuple[str, ...] = ()
     quotas: dict = field(default_factory=dict)
+    is_admin: bool = False
 
     def allows_tool(self, tool_name: str) -> bool:
         if not self.tools:
@@ -81,8 +99,32 @@ def _parse_time(value: str | None) -> datetime | None:
     return parsed
 
 
-def _secret_matches(candidate, token: str) -> bool:
-    return hmac.compare_digest(str(candidate).encode("utf-8"), token.encode("utf-8"))
+def _secret_matches(candidate: str, token: str) -> bool:
+    return hmac.compare_digest(candidate.encode("utf-8"), token.encode("utf-8"))
+
+
+def _previous_tokens(entry: dict) -> tuple[str, ...]:
+    previous = entry.get("previous")
+    if previous is None:
+        return ()
+    if not isinstance(previous, (list, tuple)):
+        raise TokenConfigError("invalid token configuration: 'previous' must be a list of strings")
+    tokens: list[str] = []
+    for item in previous:
+        if not isinstance(item, str):
+            raise TokenConfigError("invalid token configuration: 'previous' entries must be strings")
+        tokens.append(item)
+    return tuple(tokens)
+
+
+def _entry_secrets(candidate: str, entry: dict) -> tuple[str, ...]:
+    secrets = [candidate, *_previous_tokens(entry)]
+    for secret in secrets:
+        if not isinstance(secret, str) or len(secret.strip()) < MIN_TOKEN_LENGTH:
+            raise TokenConfigError(
+                f"invalid token configuration: tokens must be at least {MIN_TOKEN_LENGTH} characters"
+            )
+    return tuple(secrets)
 
 
 def _find_entry(token: str) -> dict | None:
@@ -91,7 +133,10 @@ def _find_entry(token: str) -> dict | None:
     for candidate, entry in tokens.items():
         if not isinstance(entry, dict):
             continue
-        secrets = [candidate] + list(entry.get("previous") or [])
+        try:
+            secrets = _entry_secrets(candidate, entry)
+        except TokenConfigError:
+            continue
         for secret in secrets:
             if _secret_matches(secret, token):
                 matched = entry
@@ -99,10 +144,23 @@ def _find_entry(token: str) -> dict | None:
 
 
 def resolve_principal(token: str | None = None) -> Principal:
-    """Resolve a token to a principal. An empty token is the local principal."""
-    if not token:
+    """Resolve a token to a principal.
+
+    An explicitly empty token is never treated as the local principal, and when tokens are
+    configured a missing token is rejected unless WHITEHAT_ALLOW_LOCAL is enabled.
+    """
+    if token is not None:
+        if not isinstance(token, str) or not token.strip():
+            raise PermissionError("invalid principal token: token is empty")
+    tokens = _load_tokens()
+    if token is None:
+        allow_local = os.environ.get("WHITEHAT_ALLOW_LOCAL", "").strip().lower() in TRUTHY
+        if tokens and not allow_local:
+            raise PermissionError(
+                "authentication required: WHITEHAT_TOKENS is configured; pass a valid principal token"
+            )
         name = os.environ.get("WHITEHAT_PRINCIPAL", "local")
-        return Principal(name=name, policy=ScopePolicy.from_env())
+        return Principal(name=name, policy=ScopePolicy.from_env(), is_admin=True)
     entry = _find_entry(token)
     if entry is None:
         raise PermissionError("unknown principal token")
@@ -122,6 +180,7 @@ def resolve_principal(token: str | None = None) -> Principal:
         policy=policy,
         tools=_as_tools(entry.get("tools")),
         quotas=dict(entry.get("quotas") or {}),
+        is_admin=entry.get("admin") is True,
     )
 
 

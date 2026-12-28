@@ -36,10 +36,20 @@ def _require_authorized(authorized: bool) -> None:
 
 def enforce_scope(target: str, token: str | None = None, tool: str = "") -> str:
     """Validate the principal's tool permission, allowlist and SSRF rules."""
+    host, _addresses = resolve_validated_addresses(target, token=token, tool=tool)
+    return host
+
+
+def resolve_validated_addresses(target: str, token: str | None = None, tool: str = "") -> tuple[str, list[str]]:
+    """Authorize the caller, then validate target scope and return the exact addresses that were approved.
+
+    The returned addresses are bound to the connection so a second DNS answer cannot redirect the
+    request to an unauthorised destination.
+    """
     from .auth import authorize_tool, resolve_principal
 
     authorize_tool(token, tool)
-    return resolve_principal(token).policy.enforce(target)
+    return resolve_principal(token).policy.enforce_resolved(target)
 
 
 def validate_request(target: str, authorized: bool, token: str | None = None) -> None:
@@ -115,20 +125,26 @@ def tool_status() -> dict[str, bool]:
 # --------------------------------------------------------------------------- web audit
 
 
-def web_audit(target: str, timeout: float = 10.0, workers: int = 8, token: str = "") -> dict:
+def web_audit(
+    target: str,
+    timeout: float = 10.0,
+    workers: int = 8,
+    token: str | None = None,
+    authorized: bool = True,
+) -> dict:
     """Built-in HTTP checks: headers, cookies, CORS, methods, sensitive files and TLS."""
+    _require_authorized(authorized)
     enforce_scope(target, token, "web_audit")
-    from .webaudit import fetch as webaudit_fetch
 
-    validator_token = webaudit_fetch.URL_VALIDATOR.set(lambda url: enforce_scope(url, token, "web_audit"))
+    def validator(url: str) -> list[str]:
+        return resolve_validated_addresses(url, token=token, tool="web_audit")[1]
+
     try:
         from .webaudit.scanner import scan
 
-        result = scan(target, timeout=timeout, workers=workers)
+        result = scan(target, timeout=timeout, workers=workers, url_validator=validator)
     except Exception as exc:
         return _result("web_audit", target, [], f"{type(exc).__name__}: {exc}")
-    finally:
-        webaudit_fetch.URL_VALIDATOR.reset(validator_token)
 
     findings = [
         normalize_finding(
@@ -218,7 +234,7 @@ def _parse_nmap_xml(xml_text: str) -> list[dict]:
     return findings
 
 
-def port_scan(target: str, authorized: bool = False, ports: str = "", timeout: int = 180, token: str = "") -> dict:
+def port_scan(target: str, authorized: bool = False, ports: str = "", timeout: int = 180, token: str | None = None) -> dict:
     """Run nmap -sV against the target host and classify open ports by risk."""
     _require_authorized(authorized)
     host = _safe_arg(_clean_host(target), "host")
@@ -277,7 +293,7 @@ def _parse_nuclei_jsonl(text: str) -> list[dict]:
     return findings
 
 
-def vuln_scan(target: str, authorized: bool = False, severity: str = "critical,high,medium,low", timeout: int = 240, token: str = "") -> dict:
+def vuln_scan(target: str, authorized: bool = False, severity: str = "critical,high,medium,low", timeout: int = 240, token: str | None = None) -> dict:
     """Run nuclei against the target and return its findings with their severities."""
     _require_authorized(authorized)
     url = _safe_arg(_normalize_url(target), "target")
@@ -327,7 +343,7 @@ def _nikto_severity(message: str) -> str:
     return "low"
 
 
-def web_server_scan(target: str, authorized: bool = False, timeout: int = 180, token: str = "") -> dict:
+def web_server_scan(target: str, authorized: bool = False, timeout: int = 180, token: str | None = None) -> dict:
     """Run nikto against the target web server and classify its findings."""
     _require_authorized(authorized)
     url = _safe_arg(_normalize_url(target), "target")
@@ -386,8 +402,9 @@ def web_server_scan(target: str, authorized: bool = False, timeout: int = 180, t
 # --------------------------------------------------------------------------- whatweb
 
 
-def fingerprint(target: str, timeout: int = 60, token: str = "") -> dict:
+def fingerprint(target: str, timeout: int = 60, token: str | None = None, authorized: bool = True) -> dict:
     """Fingerprint web technologies with whatweb."""
+    _require_authorized(authorized)
     url = _safe_arg(_normalize_url(target), "target")
     enforce_scope(target, token, "fingerprint")
     with tempfile.TemporaryDirectory() as tmp:
@@ -452,7 +469,7 @@ def _parse_ffuf(stdout: str, url: str) -> list[dict]:
     return findings
 
 
-def content_discovery(target: str, authorized: bool = False, wordlist: str = DEFAULT_WORDLIST, timeout: int = 180, token: str = "") -> dict:
+def content_discovery(target: str, authorized: bool = False, wordlist: str = DEFAULT_WORDLIST, timeout: int = 180, token: str | None = None) -> dict:
     """Brute-force common web paths with ffuf to find hidden content."""
     _require_authorized(authorized)
     url = _safe_arg(_normalize_url(target), "target")
@@ -487,8 +504,9 @@ def content_discovery(target: str, authorized: bool = False, wordlist: str = DEF
 # --------------------------------------------------------------------------- subfinder
 
 
-def subdomain_enum(domain: str, timeout: int = 120, token: str = "") -> dict:
+def subdomain_enum(domain: str, timeout: int = 120, token: str | None = None, authorized: bool = True) -> dict:
     """Passive subdomain enumeration with subfinder."""
+    _require_authorized(authorized)
     host = _safe_arg(_clean_host(domain), "domain")
     enforce_scope(domain, token, "subdomain_enum")
     stdout, error = _run(["subfinder", "-d", host, "-silent"], timeout=timeout)
@@ -581,7 +599,7 @@ def _parse_sqlmap(stdout: str, target: str) -> list[dict]:
     return findings
 
 
-def sql_injection_scan(url: str, authorized: bool = False, timeout: int = 240, token: str = "") -> dict:
+def sql_injection_scan(url: str, authorized: bool = False, timeout: int = 240, token: str | None = None) -> dict:
     """Active SQL injection check with sqlmap (level 1, risk 1, smart mode)."""
     _require_authorized(authorized)
     target = _safe_arg(_normalize_url(url), "target")
@@ -610,7 +628,7 @@ def sql_injection_scan(url: str, authorized: bool = False, timeout: int = 240, t
 # --------------------------------------------------------------------------- full audit
 
 
-def full_audit(target: str, authorized: bool = False, deep: bool = False, cancel_event=None, token: str = "") -> dict:
+def full_audit(target: str, authorized: bool = False, deep: bool = False, cancel_event=None, token: str | None = None) -> dict:
     """Run every white-hat check against a target and return one classified report."""
     _require_authorized(authorized)
     _safe_arg(_normalize_url(target), "target")
@@ -635,11 +653,11 @@ def full_audit(target: str, authorized: bool = False, deep: bool = False, cancel
         error = result.get("error")
         status[name] = error if error else "ok"
 
-    collect("web_audit", lambda: web_audit(url, token=token))
+    collect("web_audit", lambda: web_audit(url, authorized=True, token=token))
     collect("port_scan", lambda: port_scan(url, authorized=True, token=token))
     collect("vuln_scan", lambda: vuln_scan(url, authorized=True, token=token))
     collect("web_server_scan", lambda: web_server_scan(url, authorized=True, token=token))
-    collect("fingerprint", lambda: fingerprint(url, token=token))
+    collect("fingerprint", lambda: fingerprint(url, authorized=True, token=token))
     if deep:
         collect("content_discovery", lambda: content_discovery(url, authorized=True, token=token))
         collect("sql_injection_scan", lambda: sql_injection_scan(url, authorized=True, token=token))

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import threading
 import time
 import uuid
@@ -14,6 +15,12 @@ from pathlib import Path
 from typing import Callable
 
 TERMINAL_STATES = ("completed", "failed", "cancelled")
+JOB_ID_PATTERN = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$")
+
+
+def is_valid_job_id(value) -> bool:
+    """A job id is a short opaque token; anything else is untrusted input."""
+    return isinstance(value, str) and bool(JOB_ID_PATTERN.fullmatch(value))
 
 
 def _now() -> str:
@@ -89,10 +96,20 @@ class ScanManager:
     # ------------------------------------------------------------------ persistence
 
     def _path(self, job_id: str) -> Path:
-        return self.scan_dir / f"{job_id}.json"
+        """Return the metadata path for a job id after proving it stays inside the scan directory."""
+        if not is_valid_job_id(job_id):
+            raise ValueError(f"invalid job id: {job_id!r}")
+        base = self.scan_dir.resolve()
+        candidate = (base / f"{job_id}.json").resolve()
+        if candidate.parent != base:
+            raise ValueError(f"invalid job id: {job_id!r}")
+        return candidate
 
     def _save(self, job: ScanJob) -> None:
-        target = self._path(job.id)
+        try:
+            target = self._path(job.id)
+        except ValueError:
+            return
         temp = target.with_name(f"{target.name}.{threading.get_ident()}.tmp")
         try:
             temp.write_text(json.dumps(job.to_dict(), indent=2), encoding="utf-8")
@@ -101,14 +118,30 @@ class ScanManager:
             pass
 
     def _recover(self) -> None:
-        """Load persisted jobs and mark interrupted ones as failed."""
-        for path in sorted(self.scan_dir.glob("*.json")):
+        """Load persisted jobs and mark interrupted ones as failed.
+
+        Persisted files are untrusted input: symlinks, files outside the scan directory, malformed
+        metadata and job ids that are not plain identifiers are skipped instead of being loaded or
+        written back.
+        """
+        base = self.scan_dir.resolve()
+        for path in sorted(base.glob("*.json")):
+            if path.is_symlink():
+                continue
             try:
-                data = json.loads(path.read_text(encoding="utf-8"))
-            except (OSError, json.JSONDecodeError):
+                resolved = path.resolve()
+                if resolved.parent != base:
+                    continue
+                data = json.loads(resolved.read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                continue
+            if not isinstance(data, dict):
+                continue
+            job_id = data.get("id") or path.stem
+            if not is_valid_job_id(job_id):
                 continue
             job = ScanJob(
-                id=str(data.get("id") or path.stem),
+                id=job_id,
                 target=str(data.get("target", "")),
                 options=dict(data.get("options") or {}),
                 principal=str(data.get("principal", "local")),
@@ -148,6 +181,8 @@ class ScanManager:
                 raise RuntimeError(
                     f"principal {principal} reached its concurrent scan quota ({self.max_per_principal})"
                 )
+        if job_id is not None and not is_valid_job_id(job_id):
+            raise ValueError(f"invalid job id: {job_id!r}")
         job = ScanJob(
             id=job_id or uuid.uuid4().hex[:12],
             target=target,
@@ -197,7 +232,7 @@ class ScanManager:
             self._cancels.pop(victim.id, None)
             try:
                 self._path(victim.id).unlink(missing_ok=True)
-            except OSError:
+            except (OSError, ValueError):
                 pass
 
     # ------------------------------------------------------------------ queries

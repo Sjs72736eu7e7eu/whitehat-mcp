@@ -6,7 +6,7 @@ from datetime import datetime, timezone
 from . import __version__
 from .checks import ALL_CHECKS
 from .checks.base import ScanContext
-from .fetch import fetch
+from .fetch import UrlValidator, fetch
 from .model import Finding, Severity, counts_by_severity, grade_for, score_findings, sort_findings
 
 
@@ -49,6 +49,7 @@ def scan(
     checks: list[str] | None = None,
     timeout: float = 10.0,
     workers: int = 8,
+    url_validator: UrlValidator | None = None,
 ) -> ScanResult:
     names = list(checks) if checks else available_checks()
     unknown = [name for name in names if name not in ALL_CHECKS]
@@ -56,11 +57,17 @@ def scan(
         raise ValueError(f"unknown checks: {', '.join(unknown)}")
 
     started = datetime.now(timezone.utc)
-    response = fetch(target, timeout=timeout)
+    response = fetch(target, timeout=timeout, validator=url_validator)
     if not response.ok:
         raise RuntimeError(f"could not reach {target}: {response.error}")
 
-    ctx = ScanContext(target=target, response=response, timeout=timeout, workers=workers)
+    ctx = ScanContext(
+        target=target,
+        response=response,
+        timeout=timeout,
+        workers=workers,
+        url_validator=url_validator,
+    )
     findings: list[Finding] = []
     seen: set[tuple[str, str]] = set()
 

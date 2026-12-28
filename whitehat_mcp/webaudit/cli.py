@@ -6,8 +6,21 @@ import sys
 from pathlib import Path
 
 from . import __version__, report
+from .fetch import FetchBlocked
 from .model import Severity
 from .scanner import available_checks, scan
+
+
+def _cli_validator(url: str) -> list[str]:
+    """Pin the CLI target to the addresses resolved for it (no allowlist: the operator named it)."""
+    from ..dns_security import DNSSecurityError, resolve
+    from ..policy import ScopeError, extract_host
+
+    try:
+        host = extract_host(url)
+        return resolve(host)
+    except (ScopeError, DNSSecurityError) as exc:
+        raise FetchBlocked(str(exc)) from exc
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -57,7 +70,13 @@ def main(argv: list[str] | None = None) -> int:
 
     checks = [name.strip() for name in args.checks.split(",") if name.strip()] or None
     try:
-        result = scan(args.target, checks=checks, timeout=args.timeout, workers=args.workers)
+        result = scan(
+            args.target,
+            checks=checks,
+            timeout=args.timeout,
+            workers=args.workers,
+            url_validator=_cli_validator,
+        )
     except ValueError as exc:
         print(f"weblens: {exc}", file=sys.stderr)
         return 1

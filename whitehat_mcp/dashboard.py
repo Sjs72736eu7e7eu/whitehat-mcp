@@ -8,9 +8,41 @@ import json
 import os
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from urllib.parse import urlparse
+from urllib.parse import urlparse, urlsplit
 
 from . import __version__
+
+DEFAULT_ALLOWED_HOSTS = ("127.0.0.1", "localhost", "::1")
+
+
+def allowed_hosts() -> set[str]:
+    """Host names the dashboard answers to. Override with WHITEHAT_DASHBOARD_ALLOWED_HOSTS."""
+    raw = os.environ.get("WHITEHAT_DASHBOARD_ALLOWED_HOSTS", "").strip()
+    if raw:
+        return {entry.strip().lower() for entry in raw.split(",") if entry.strip()}
+    return set(DEFAULT_ALLOWED_HOSTS)
+
+
+def host_header_allowed(host_header: str) -> bool:
+    """Accept only loopback host names in the Host header so DNS rebinding cannot reach the API."""
+    if not host_header or not isinstance(host_header, str):
+        return False
+    value = host_header.strip().lower()
+    if "/" in value or "@" in value or " " in value:
+        return False
+    if value.startswith("["):
+        name = value[1:].split("]", 1)[0]
+    else:
+        name = value.split(":", 1)[0]
+    return name in allowed_hosts()
+
+
+def origin_allowed(origin: str) -> bool:
+    if not origin:
+        return True
+    parsed = urlsplit(origin.strip().lower())
+    hostname = (parsed.hostname or "").lower()
+    return parsed.scheme in ("http", "https") and hostname in allowed_hosts()
 
 
 def scan_dir_default() -> Path:
@@ -76,11 +108,19 @@ def make_handler(scan_dir: Path):
             self.send_header("Content-Type", content_type)
             self.send_header("Content-Length", str(len(body)))
             self.send_header("X-Content-Type-Options", "nosniff")
+            self.send_header("Cache-Control", "no-store")
+            self.send_header("Referrer-Policy", "no-referrer")
             self.send_header("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'")
             self.end_headers()
             self.wfile.write(body)
 
         def do_GET(self):
+            if not host_header_allowed(self.headers.get("Host", "")):
+                self._send(403, b"forbidden: host not allowed", "text/plain")
+                return
+            if not origin_allowed(self.headers.get("Origin", "")):
+                self._send(403, b"forbidden: origin not allowed", "text/plain")
+                return
             path = urlparse(self.path).path
             jobs = load_jobs(scan_dir)
             if path == "/health":

@@ -11,6 +11,32 @@ from pathlib import Path
 
 LOCAL_NAMES = {"localhost", "localhost.localdomain", "ip6-localhost", "ip6-loopback"}
 
+# Explicit special-purpose ranges. Python's is_private/is_reserved flags do not cover every
+# special-use block (RFC 6598 shared address space above all), so the ranges are listed here.
+CGNAT_NETWORKS = (ipaddress.ip_network("100.64.0.0/10"),)
+
+SPECIAL_V4_NETWORKS = (
+    ipaddress.ip_network("0.0.0.0/8"),
+    ipaddress.ip_network("192.0.0.0/24"),
+    ipaddress.ip_network("192.0.2.0/24"),
+    ipaddress.ip_network("192.88.99.0/24"),
+    ipaddress.ip_network("198.18.0.0/15"),
+    ipaddress.ip_network("198.51.100.0/24"),
+    ipaddress.ip_network("203.0.113.0/24"),
+    ipaddress.ip_network("240.0.0.0/4"),
+    ipaddress.ip_network("255.255.255.255/32"),
+)
+
+SPECIAL_V6_NETWORKS = (
+    ipaddress.ip_network("::/128"),
+    ipaddress.ip_network("100::/64"),
+    ipaddress.ip_network("2001::/23"),
+    ipaddress.ip_network("2001:db8::/32"),
+    ipaddress.ip_network("2002::/16"),
+    ipaddress.ip_network("64:ff9b::/96"),
+    ipaddress.ip_network("fec0::/10"),
+)
+
 
 class DNSSecurityError(ValueError):
     """Raised when a host cannot be resolved safely."""
@@ -28,7 +54,7 @@ def canonical_ip(address: str) -> str:
 
 
 def classify(address: str) -> str:
-    """Classify an address as loopback, link_local, multicast, unspecified, reserved, private or global."""
+    """Classify an address as loopback, link_local, multicast, unspecified, cgnat, reserved, private or global."""
     ip = ipaddress.ip_address(canonical_ip(address))
     if ip.is_loopback:
         return "loopback"
@@ -38,10 +64,20 @@ def classify(address: str) -> str:
         return "multicast"
     if ip.is_unspecified:
         return "unspecified"
+    if isinstance(ip, ipaddress.IPv4Address):
+        if any(ip in network for network in CGNAT_NETWORKS):
+            return "cgnat"
+        if any(ip in network for network in SPECIAL_V4_NETWORKS):
+            return "reserved"
+    else:
+        if any(ip in network for network in SPECIAL_V6_NETWORKS):
+            return "reserved"
     if ip.is_reserved:
         return "reserved"
     if ip.is_private:
         return "private"
+    if not ip.is_global:
+        return "reserved"
     return "global"
 
 
