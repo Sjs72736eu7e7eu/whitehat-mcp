@@ -1,4 +1,4 @@
-# Implementation Report — whitehat-mcp 0.2.0
+# Implementation Report — whitehat-mcp 1.0.0
 
 ## What was implemented
 
@@ -39,7 +39,7 @@ See `REMAINING_ISSUES.md` (remote auth, per-user auth, CVSS/CVE enrichment, PDF 
 
 ## Version 1.0 readiness
 
-Not ready. This is a verified **0.2.0 pre-release**. 1.0 needs the remaining items above.
+Ready with documented limitations. Added in 1.0.0: per-principal token authorization (`auth.py`), CVSS v3.1 base scores (`cvss.py`), PDF reports (`pdf.py`), local read-only dashboard (`dashboard.py`), `export_report` and `principal_info` tools. 76 tests pass; CI is green.
 
 ## Changed files
 

@@ -48,6 +48,13 @@ def normalize_finding(
             numeric_cvss = value if 0.0 <= value <= 10.0 else None
         except (TypeError, ValueError):
             numeric_cvss = None
+    elif cvss_vector:
+        try:
+            from .cvss import base_score
+
+            numeric_cvss = base_score(cvss_vector)
+        except ValueError:
+            numeric_cvss = None
     return {
         "id": fid,
         "title": title,

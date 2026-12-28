@@ -5,8 +5,8 @@ built-in HTTP audit, nmap, nuclei, nikto, whatweb, ffuf, subfinder, sqlmap and s
 behind a centralized **scope policy**, a managed **scan queue**, an **evidence engine** and
 JSON / Markdown / HTML / SARIF reports.
 
-> **Version 0.2.0** — security-hardened pre-1.0 release. See [RELEASE_READINESS_REPORT.md](RELEASE_READINESS_REPORT.md)
-> and [REMAINING_ISSUES.md](REMAINING_ISSUES.md).
+> **Version 1.0.0** — security-hardened release with per-principal authorization, CVSS, PDF/HTML/SARIF reports
+> and a local dashboard. See [RELEASE_READINESS_REPORT.md](RELEASE_READINESS_REPORT.md) and [REMAINING_ISSUES.md](REMAINING_ISSUES.md).
 
 ## Security model (read this first)
 
@@ -43,6 +43,8 @@ export WHITEHAT_ALLOWED_TARGETS="127.0.0.1,localhost" WHITEHAT_ALLOW_LOCALHOST=1
 | `scan_start / scan_status / scan_result / scan_cancel / scan_list` | Managed background scan jobs. |
 | `assessment_plan(target, deep)` | Ordered tool plan with a rationale per step. |
 | `scope_policy()` | Active allowlist and SSRF settings. |
+| `principal_info(token)` | The policy bound to an API token (`WHITEHAT_TOKENS`). |
+| `export_report(job_id, format, path)` | Write a report to disk (json, markdown, html, sarif, pdf). |
 | `environment_check()` | Installed external tools and scope policy. |
 
 ## Finding schema
@@ -98,6 +100,18 @@ Generic MCP client config:
     }
   }
 }
+```
+
+Per-principal tokens:
+
+```bash
+export WHITEHAT_TOKENS='{"token-alice": {"name": "alice", "targets": ["alice.example.com"]}}'
+```
+
+Local dashboard (read-only, stdlib):
+
+```bash
+python -m whitehat_mcp.dashboard --port 8765
 ```
 
 More: [INSTALLATION.md](INSTALLATION.md) · [API_REFERENCE.md](API_REFERENCE.md) · [ARCHITECTURE.md](ARCHITECTURE.md)

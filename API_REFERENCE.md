@@ -41,6 +41,15 @@ All scoped tool responses have the shape `{"tool", "target", "findings": [Findin
 | `scan_cancel` | `job_id` | `{"job_id", "cancelled": bool}` |
 | `scan_result` | `job_id`, `format` (`json`/`markdown`/`html`/`sarif`) | rendered report |
 
+## Reports and principals
+
+| Tool | Arguments | Returns |
+| --- | --- | --- |
+| `export_report` | `job_id`, `format` (json/markdown/html/sarif/pdf), `path` | path and byte size |
+| `principal_info` | `token` | name + policy of that token |
+
+All scoped tools accept an optional `token` argument that selects the per-principal policy (`WHITEHAT_TOKENS`).
+
 ## Planning and policy
 
 - `assessment_plan(target, deep=false)` → ordered steps with `tool`, `available`, `requires_authorization`, `reason`.

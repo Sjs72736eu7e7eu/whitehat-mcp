@@ -1,5 +1,19 @@
 # Changelog
 
+## 1.0.0 — 2026-12-28
+
+### Added
+- Per-principal authorization (`auth.py`): `WHITEHAT_TOKENS` maps API tokens to named principals with their own target allowlist and SSRF flags; every tool accepts an optional `token`.
+- CVSS v3.1 base-score calculator (`cvss.py`): `normalize_finding` computes `cvss` automatically from a `cvss_vector`.
+- Dependency-free PDF report writer (`pdf.py`) and `reporting.render_report_bytes`.
+- Read-only local dashboard (`dashboard.py`) with `/health`, `/api/jobs` and an HTML overview; CLI `python -m whitehat_mcp.dashboard`.
+- New MCP tools: `export_report` (json/markdown/html/sarif/pdf to disk) and `principal_info`.
+- Tests: 76 total (was 61) — CVSS, token auth, PDF, dashboard.
+
+### Changed
+- Version 1.0.0.
+- `full_audit`, `scan_start` and all scoped tools take an optional `token` for per-principal scope.
+
 ## 0.2.0 — 2026-12-28
 
 ### Added

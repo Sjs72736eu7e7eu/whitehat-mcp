@@ -31,16 +31,18 @@ def _require_authorized(authorized: bool) -> None:
         raise AuthorizationError(ACTIVE_TOOL_NOTICE)
 
 
-def enforce_scope(target: str) -> str:
-    """Validate a target against the centralized allowlist and SSRF rules."""
-    return ScopePolicy.from_env().enforce(target)
+def enforce_scope(target: str, token: str | None = None) -> str:
+    """Validate a target against the principal's allowlist and SSRF rules."""
+    from .auth import resolve_principal
+
+    return resolve_principal(token).policy.enforce(target)
 
 
-def validate_request(target: str, authorized: bool) -> None:
+def validate_request(target: str, authorized: bool, token: str | None = None) -> None:
     """Run every gate a request must pass before any tool touches the network."""
     _require_authorized(authorized)
     _safe_arg(_normalize_url(target), "target")
-    enforce_scope(target)
+    enforce_scope(target, token)
 
 
 def _clean_host(target: str) -> str:
@@ -102,9 +104,9 @@ def tool_status() -> dict[str, bool]:
 # --------------------------------------------------------------------------- web audit
 
 
-def web_audit(target: str, timeout: float = 10.0, workers: int = 8) -> dict:
+def web_audit(target: str, timeout: float = 10.0, workers: int = 8, token: str = "") -> dict:
     """Built-in HTTP checks: headers, cookies, CORS, methods, sensitive files and TLS."""
-    enforce_scope(target)
+    enforce_scope(target, token)
     try:
         from .webaudit.scanner import scan
 
@@ -200,11 +202,11 @@ def _parse_nmap_xml(xml_text: str) -> list[dict]:
     return findings
 
 
-def port_scan(target: str, authorized: bool = False, ports: str = "", timeout: int = 180) -> dict:
+def port_scan(target: str, authorized: bool = False, ports: str = "", timeout: int = 180, token: str = "") -> dict:
     """Run nmap -sV against the target host and classify open ports by risk."""
     _require_authorized(authorized)
     host = _safe_arg(_clean_host(target), "host")
-    enforce_scope(target)
+    enforce_scope(target, token)
     cmd = ["nmap", "-sV", "--version-light", "-T4", "-oX", "-", "--noninteractive"]
     if ports:
         cmd += ["-p", _safe_arg(ports, "ports")]
@@ -259,11 +261,11 @@ def _parse_nuclei_jsonl(text: str) -> list[dict]:
     return findings
 
 
-def vuln_scan(target: str, authorized: bool = False, severity: str = "critical,high,medium,low", timeout: int = 240) -> dict:
+def vuln_scan(target: str, authorized: bool = False, severity: str = "critical,high,medium,low", timeout: int = 240, token: str = "") -> dict:
     """Run nuclei against the target and return its findings with their severities."""
     _require_authorized(authorized)
     url = _safe_arg(_normalize_url(target), "target")
-    enforce_scope(target)
+    enforce_scope(target, token)
     cmd = [
         "nuclei",
         "-u",
@@ -309,11 +311,11 @@ def _nikto_severity(message: str) -> str:
     return "low"
 
 
-def web_server_scan(target: str, authorized: bool = False, timeout: int = 180) -> dict:
+def web_server_scan(target: str, authorized: bool = False, timeout: int = 180, token: str = "") -> dict:
     """Run nikto against the target web server and classify its findings."""
     _require_authorized(authorized)
     url = _safe_arg(_normalize_url(target), "target")
-    enforce_scope(target)
+    enforce_scope(target, token)
     with tempfile.TemporaryDirectory() as tmp:
         out_file = Path(tmp) / "nikto.json"
         cmd = [
@@ -368,10 +370,10 @@ def web_server_scan(target: str, authorized: bool = False, timeout: int = 180) -
 # --------------------------------------------------------------------------- whatweb
 
 
-def fingerprint(target: str, timeout: int = 60) -> dict:
+def fingerprint(target: str, timeout: int = 60, token: str = "") -> dict:
     """Fingerprint web technologies with whatweb."""
     url = _safe_arg(_normalize_url(target), "target")
-    enforce_scope(target)
+    enforce_scope(target, token)
     with tempfile.TemporaryDirectory() as tmp:
         out_file = Path(tmp) / "whatweb.txt"
         _stdout, error = _run(["whatweb", f"--log-brief={out_file}", url], timeout=timeout)
@@ -434,11 +436,11 @@ def _parse_ffuf(stdout: str, url: str) -> list[dict]:
     return findings
 
 
-def content_discovery(target: str, authorized: bool = False, wordlist: str = DEFAULT_WORDLIST, timeout: int = 180) -> dict:
+def content_discovery(target: str, authorized: bool = False, wordlist: str = DEFAULT_WORDLIST, timeout: int = 180, token: str = "") -> dict:
     """Brute-force common web paths with ffuf to find hidden content."""
     _require_authorized(authorized)
     url = _safe_arg(_normalize_url(target), "target")
-    enforce_scope(target)
+    enforce_scope(target, token)
     wordlist_path = _safe_arg(wordlist, "wordlist")
     if not Path(wordlist_path).is_file():
         return _result("content_discovery", target, [], f"wordlist not found: {wordlist_path}")
@@ -467,10 +469,10 @@ def content_discovery(target: str, authorized: bool = False, wordlist: str = DEF
 # --------------------------------------------------------------------------- subfinder
 
 
-def subdomain_enum(domain: str, timeout: int = 120) -> dict:
+def subdomain_enum(domain: str, timeout: int = 120, token: str = "") -> dict:
     """Passive subdomain enumeration with subfinder."""
     host = _safe_arg(_clean_host(domain), "domain")
-    enforce_scope(domain)
+    enforce_scope(domain, token)
     stdout, error = _run(["subfinder", "-d", host, "-silent"], timeout=timeout)
     if error:
         return _result("subdomain_enum", domain, [], error)
@@ -561,11 +563,11 @@ def _parse_sqlmap(stdout: str, target: str) -> list[dict]:
     return findings
 
 
-def sql_injection_scan(url: str, authorized: bool = False, timeout: int = 240) -> dict:
+def sql_injection_scan(url: str, authorized: bool = False, timeout: int = 240, token: str = "") -> dict:
     """Active SQL injection check with sqlmap (level 1, risk 1, smart mode)."""
     _require_authorized(authorized)
     target = _safe_arg(_normalize_url(url), "target")
-    enforce_scope(target)
+    enforce_scope(target, token)
     with tempfile.TemporaryDirectory() as tmp:
         cmd = [
             "sqlmap",
@@ -590,11 +592,11 @@ def sql_injection_scan(url: str, authorized: bool = False, timeout: int = 240) -
 # --------------------------------------------------------------------------- full audit
 
 
-def full_audit(target: str, authorized: bool = False, deep: bool = False, cancel_event=None) -> dict:
+def full_audit(target: str, authorized: bool = False, deep: bool = False, cancel_event=None, token: str = "") -> dict:
     """Run every white-hat check against a target and return one classified report."""
     _require_authorized(authorized)
     _safe_arg(_normalize_url(target), "target")
-    enforce_scope(target)
+    enforce_scope(target, token)
     url = _normalize_url(target)
 
     findings: list[dict] = []
@@ -615,14 +617,14 @@ def full_audit(target: str, authorized: bool = False, deep: bool = False, cancel
         error = result.get("error")
         status[name] = error if error else "ok"
 
-    collect("web_audit", lambda: web_audit(url))
-    collect("port_scan", lambda: port_scan(url, authorized=True))
-    collect("vuln_scan", lambda: vuln_scan(url, authorized=True))
-    collect("web_server_scan", lambda: web_server_scan(url, authorized=True))
-    collect("fingerprint", lambda: fingerprint(url))
+    collect("web_audit", lambda: web_audit(url, token=token))
+    collect("port_scan", lambda: port_scan(url, authorized=True, token=token))
+    collect("vuln_scan", lambda: vuln_scan(url, authorized=True, token=token))
+    collect("web_server_scan", lambda: web_server_scan(url, authorized=True, token=token))
+    collect("fingerprint", lambda: fingerprint(url, token=token))
     if deep:
-        collect("content_discovery", lambda: content_discovery(url, authorized=True))
-        collect("sql_injection_scan", lambda: sql_injection_scan(url, authorized=True))
+        collect("content_discovery", lambda: content_discovery(url, authorized=True, token=token))
+        collect("sql_injection_scan", lambda: sql_injection_scan(url, authorized=True, token=token))
 
     report = summarize(url, findings, status)
     report["cancelled"] = cancelled

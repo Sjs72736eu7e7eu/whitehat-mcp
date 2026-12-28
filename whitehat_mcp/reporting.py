@@ -7,6 +7,7 @@ import json
 from datetime import datetime, timezone
 
 from . import __version__
+from .pdf import render_pdf
 from .report import SEVERITIES
 
 SARIF_LEVELS = {"critical": "error", "high": "error", "medium": "warning", "low": "note", "info": "note"}
@@ -238,3 +239,10 @@ def render_report(report: dict, fmt: str = "json") -> str:
     if renderer is None:
         raise ValueError(f"unsupported report format: {fmt!r}; choose one of {', '.join(sorted(RENDERERS))}")
     return renderer(report)
+
+
+def render_report_bytes(report: dict, fmt: str = "json") -> bytes:
+    """Render a report as bytes: PDF for 'pdf', otherwise the UTF-8 encoded text format."""
+    if (fmt or "").lower() == "pdf":
+        return render_pdf(report)
+    return render_report(report, fmt).encode("utf-8")

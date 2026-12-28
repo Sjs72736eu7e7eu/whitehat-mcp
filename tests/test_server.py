@@ -22,6 +22,8 @@ EXPECTED_TOOLS = {
     "scan_list",
     "scan_cancel",
     "scan_result",
+    "export_report",
+    "principal_info",
 }
 
 
