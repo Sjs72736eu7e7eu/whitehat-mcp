@@ -118,8 +118,9 @@ Python 3.10 and 3.12 were not available locally (only 3.14.8 is installed); they
 - Follow-up docs/CI commit on the same branch: `bea98c48be7b4e110ca7e412f0f7b88cc3a3577a`.
 - No new security-code commit was created: the recovered commit was used directly after byte-level
   comparison. The follow-up commit only edits `.github/workflows/ci.yml` and this report.
-- Remote `security-fix-1.1.0` after both pushes: `bea98c48be7b4e110ca7e412f0f7b88cc3a3577a`
-  (first push moved it `a3ead16..2376431`, second `2376431..bea98c4`).
+- Push history of `security-fix-1.1.0`: `a3ead16..2376431` (security fixes), `2376431..bea98c4`
+  (CI trigger + this report), then report-only commits; confirm the current remote head with
+  `git ls-remote origin security-fix-1.1.0`.
 - `main` (`a3ead16`), `develop-1.1.0` (`a3ead16`) and tag `v1.1.0` (`43025580…` → `a3ead16`) are
   unchanged; baseline `7257399` was not touched.
 - Backup: `~/.capy/work/security-fix-backup-20261228T075431Z/` (checksums verified) + `stash@{0}`.
